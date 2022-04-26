@@ -1,0 +1,19 @@
+{
+    "$schema": "./settings/settings-schema.json",
+    "hrefTypes" : [ 
+        "Empty",
+        "Media"
+    ],
+    "postTypes" : [
+        "page",
+        "post",
+        "home",
+        "front"
+    ],
+    "cssClassesToSearch" : [
+        "block-image",
+        "media-text",
+        "block-video",
+        "postie-image"
+    ]
+}
