@@ -2,7 +2,7 @@
 
 /**
  *
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires at least: 5.9
  * Requires PHP       7.3
  * Author:            Martin von Berg
@@ -26,6 +26,7 @@ const ALLOW_DUPLICATE_IDS = 67108864;
  * @phpstan-type hrefTypes array{string}
  * @phpstan-type postTypes array{string}
  * @phpstan-type cssClassesToSearch array{string}
+ * @phpstan-type excludeIDs array{integer}
  */
 final class RewriteFigureTags {
 
@@ -58,11 +59,13 @@ final class RewriteFigureTags {
 	);
 
 	protected $cssClassesToSearch = array(
-		'block-image',
-		'media-text',
-		'block-video',
-		'postie-image',
+        'wp-block-image',
+        'wp-block-media-text',
+        'wp-block-video',
+        'postie-image',
 	);
+
+    protected $exludeIDs = array();
 
 	/*
 	// PHP 7.4 version
@@ -89,16 +92,19 @@ final class RewriteFigureTags {
 	 */
 	// protected array $cssClassesToSearch = [ 'block-image','media-text', 'block-video', 'postie-image' ];
 
+    /**
+	 * @var excludeIDs
+	 */
+    //  protected array $exludeIDs = array();
 
 	/**
 	 * Do settings for the class. Load from json-settings-file.
 	 */
 	public function __construct() {
-		 $this->plugin_main_dir = dirname( __DIR__, 1 );
+		$this->plugin_main_dir  = dirname( __DIR__, 1 );
 		$this->siteUrl          = \get_site_url();
 		$this->posttype         = strval( \get_post_type() );
-		$this->doRewrite        = in_array( $this->posttype, $this->postTypes, true );
-
+		
 		// load settings from file plugin-settings.json
 		$path = $this->plugin_main_dir . '/plugin-settings.json';
 		if ( is_file( $path ) ) {
@@ -107,7 +113,12 @@ final class RewriteFigureTags {
 			$this->hrefTypes          = $settings['hrefTypes'];
 			$this->postTypes          = $settings['postTypes'];
 			$this->cssClassesToSearch = $settings['cssClassesToSearch'];
+            $this->exludeIDs          = $settings['excludeIDs'];
 		};
+        // rewrite only for posts that are in settings
+        $postID = (int) \get_the_ID();
+        $exclude = \in_array( $postID, $this->exludeIDs, true);
+        $this->doRewrite        = in_array( $this->posttype, $this->postTypes, true ) && ! $exclude;
 
 		foreach ( $this->hrefTypes as $type ) {
 			switch ( strtolower( $type ) ) {
@@ -146,6 +157,34 @@ final class RewriteFigureTags {
 		return array( $classFound, $isVideo );
 	}
 
+    /**
+	 * Find the Css-Class in parent of the figure as DOM-Elemnet.
+	 *
+	 * @param  object $figure the class-attribute as DOM-Object
+	 * @return bool
+	 */
+	private function parentFindCssClass( object $figure ) {
+		$classFound = false;
+		$search     = '';
+        $parent     = $figure->parentNode;
+        if (is_null( $parent )) {
+            return $classFound;
+        }
+        $class      = $parent->getAttribute('class');
+
+		foreach ( $this->cssClassesToSearch as $search ) {
+			$classFound = 0;
+			$classFound = strpos( $class, $search );
+			if ( $classFound !== false ) {
+				$classFound = true;
+				break;
+			}
+		}
+		
+		return $classFound;
+	}
+
+
 	/**
 	 * enqueue the fslightbox.js script as basic or paid version, if available
 	 *
@@ -165,6 +204,12 @@ final class RewriteFigureTags {
 			$path = $slug . '/js/fslightbox-basic/fslightbox.js';
 			wp_enqueue_script( 'fslightbox', $path, array(), '3.3.1', true );
 		}
+
+        // pass option to the js-script to switch fullscreen of browser off, when lightbox is closed.
+        $jsFullscreen = "fsLightboxInstances['1'].props.exitFullscreenOnClose = true;";
+        // this option increases the load time with many images.
+        //$jsFullscreen = "fsLightboxInstances['1'].props.exitFullscreenOnClose = true;fsLightboxInstances['1'].props.showThumbsOnMount = true;";
+        \wp_add_inline_script('fslightbox', $jsFullscreen);
 	}
 
 	/**
@@ -174,6 +219,7 @@ final class RewriteFigureTags {
 	 * @return string the altered $content of the page post to show in browser
 	 */
 	public function lightbox_gallery_for_gutenberg( $content ) {
+        
 		if ( ! $this->doRewrite ) {
 			return $content;
 		}
@@ -184,11 +230,13 @@ final class RewriteFigureTags {
 		$allFigures = $dom->querySelectorAll( 'figure' );
 
 		// append all old imgs in <div><a><img>..</img></a></div> to $allFigures. These are converted to figures.
+        // is done for old images and media-text also!
 		$allImgs = $dom->querySelectorAll( 'img' );
 		foreach ( $allImgs as $image ) {
 			$parent = $image->parentNode->parentNode; // todo: what if there is no a tag? Ignore, because wont't work anyway?
 			$tag    = $parent->tagName;
-			if ( $tag === 'div' ) {
+            $class  = $parent->getAttribute('class');
+			if ( ( $tag === 'div' ) && ( $class === 'postie-image-div' ) ) {
 				$allFigures->append( $parent );
 			}
 		}
@@ -204,6 +252,13 @@ final class RewriteFigureTags {
 			$hasHref                = false;
 			$item                   = null;
 			$dataType               = '';
+            $videoThumb             = null;
+            $hrefParent             = null;
+            
+            if ( ! $classFound ) {
+                $classInParent = $this->parentFindCssClass( $figure );
+                $classFound    = $classInParent;
+            }
 
 			// provide item, $dataType, $isMediaFile, $hasHref from $figure, $classFound, $isVideo
 			if ( $classFound && ! $isVideo ) {
@@ -212,10 +267,16 @@ final class RewriteFigureTags {
 
 				$href    = null;
 				$href    = $figure->querySelector( 'a' );
+                if ( ! \is_null( $href ) ) {
+                    $hrefParent   = $href->parentNode;
+                }
 				$hasHref = \is_null( $href ) ? false : true;
 
 				if ( $hasHref ) {
 					$href         = $href->getAttribute( 'href' );
+                    if ( $hrefParent->tagName === 'figcaption' ) {
+                        $hasHref = false;
+                    }
 					$header       = \wp_remote_head( $href, array( 'timeout' => 2 ) );
 					$content_type = wp_remote_retrieve_header( $header, 'content-type' );
 					$isMediaFile  = \strpos( $content_type, 'image' );
@@ -227,6 +288,7 @@ final class RewriteFigureTags {
 				}
 			} elseif ( $isVideo ) {
 				$item     = $figure->querySelector( 'video' );
+                $videoThumb   = $item->getAttribute('poster');
 				$dataType = 'video';
 			}
 
@@ -244,6 +306,9 @@ final class RewriteFigureTags {
 					$text = $caption->getNodeValue();
 					$a->setAttribute( 'data-caption', $text );
 				}
+                if ( ! empty( $videoThumb ) ) {
+                    $a->setAttribute( 'data-thumb', $videoThumb );
+                }
 				$a->setAttribute( 'href', $item->getAttribute( 'src' ) );
 				$a->appendChild( $item );
 
