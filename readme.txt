@@ -4,8 +4,8 @@ Contributors: Martin von Berg
 Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=CQA6XZ7LUMBJQ
 Tags: lightbox, gallery, fslightbox, Gutenberg
 Requires at least: 5.9
-Tested up to: 5.9.3
-Stable tag: 1.1.0
+Tested up to: 6.0
+Stable tag: 1.1.1
 Requires PHP: 7.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -58,6 +58,9 @@ Example lightbox.
 
 
 == Changelog ==
+
+= 1.1.1 =
+* Test with WP 6.0. No changes.
 
 = 1.1.0 =
 * Added a Setting to exclude certain IDs (post or page or whatever is set)
