@@ -14,8 +14,7 @@
         "wp-block-image",
         "wp-block-media-text",
         "wp-block-video",
-        "postie-image",
-        "swiper-lazy"
+        "postie-image"
     ],
     "excludeIDs": [
         0
