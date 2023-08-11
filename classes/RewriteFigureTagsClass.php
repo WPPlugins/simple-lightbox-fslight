@@ -2,7 +2,7 @@
 
 /**
  *
- * Version:           1.3.0
+ * Version:           1.3.3
  * Requires at least: 5.9
  * Requires PHP       7.3
  * Author:            Martin von Berg
@@ -139,10 +139,11 @@ final class RewriteFigureTags
     /**
      * Find the Css-Class from settings in the class-attribute.
      *
-     * @param  string $class the class-attribute as string
-     * @return array{bool, bool}
+     * @param string $class The class-attribute as a string.
+     * @return array{bool,bool} An array containing a boolean indicating whether the class was found
+     * and a boolean indicating whether it is a video class.
      */
-    private function findCssClass(string $class)
+    private function findCssClass(string $class): array
     {
         $classFound = false;
         $isVideo    = false;
@@ -166,11 +167,11 @@ final class RewriteFigureTags
      * @param  object $figure the class-attribute as DOM-Object
      * @return bool
      */
-    private function parentFindCssClass(object $figure)
+    private function parentFindCssClass(object $figure): bool
     {
         $classFound = false;
         $search     = '';
-        $parent     = $figure->parentNode;
+        $parent     = $figure->parentNode; // @phpstan-ignore-line
         if (is_null($parent)) {
             return $classFound;
         }
@@ -190,34 +191,25 @@ final class RewriteFigureTags
 
 
     /**
-     * enqueue the fslightbox.js script as basic or paid version, if available
+     * Enqueues the fslightbox.js script as basic or paid version, if available.
      *
      * @return void
      */
-    private function my_enqueue_script()
+    private function my_enqueue_script(): void
     {
         $path = $this->plugin_main_dir . '/js/fslightbox-paid/fslightbox.js';
         $slug = \WP_PLUGIN_URL . '/' . \basename($this->plugin_main_dir); // @phpstan-ignore-line
 
         if (is_file($path)) {
             $path = $slug . '/js/fslightbox-paid/fslightbox.js';
-            wp_enqueue_script('fslightbox', $path, array(), '3.4.1', true);
+            wp_enqueue_script('fslightbox', $path, array(), '3.6.0', true);
         }
 
         $path = $this->plugin_main_dir . '/js/fslightbox-basic/fslightbox.js';
         if (is_file($path)) {
             $path = $slug . '/js/fslightbox-basic/fslightbox.js';
-            wp_enqueue_script('fslightbox', $path, array(), '3.3.1', true);
+            wp_enqueue_script('fslightbox', $path, array(), '3.4.1', true);
         }
-
-        //$path = $slug . '/js/fslightbox_main.js';
-        //wp_enqueue_script('fslightbox_main', $path, array('fslightbox'), '1.3.0', true);
-
-        // pass option to the js-script to switch fullscreen of browser off, when lightbox is closed.
-        //$jsFullscreen = "fsLightboxInstances['1'].props.exitFullscreenOnClose = true;";
-        // this option increases the load time with many images.
-        //$jsFullscreen = "fsLightboxInstances['1'].props.exitFullscreenOnClose = true;fsLightboxInstances['1'].props.showThumbsOnMount = true;";
-        //\wp_add_inline_script('fslightbox', $jsFullscreen);
     }
 
     /**
@@ -226,7 +218,7 @@ final class RewriteFigureTags
      * @param  string $content the content of the page / post to adopt with fslightbox
      * @return string the altered $content of the page post to show in browser
      */
-    public function lightbox_gallery_for_gutenberg($content)
+    public function lightbox_gallery_for_gutenberg(string $content): string
     {
 
         if (!$this->doRewrite) {
@@ -311,13 +303,17 @@ final class RewriteFigureTags
                 $a = $dom->createElement('a');
                 $a->setAttribute('data-fslightbox', '1');
                 $a->setAttribute('data-type', $dataType);
+                $a->setAttribute('aria-label', 'Open fullscreen lightbox with current ' . $dataType);
+
                 if (!is_null($caption)) {
                     $text = $caption->getNodeValue();
                     $a->setAttribute('data-caption', $text);
                 }
+
                 if (!empty($videoThumb)) {
                     $a->setAttribute('data-thumb', $videoThumb);
                 }
+
                 $a->setAttribute('href', $item->getAttribute('src'));
                 $a->appendChild($item);
 

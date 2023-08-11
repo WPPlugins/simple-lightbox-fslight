@@ -4,8 +4,8 @@ Contributors: Martin von Berg
 Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=CQA6XZ7LUMBJQ
 Tags: lightbox, gallery, fslightbox, Gutenberg
 Requires at least: 5.9
-Tested up to: 6.2
-Stable tag: 1.3.0
+Tested up to: 6.3
+Stable tag: 1.3.3
 Requires PHP: 7.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -15,9 +15,11 @@ Provides an easy was to add a Lightbox to Gutenberg videos, images, galleries an
 
 == Description ==
 
+REMINDER: Save your settings.json prior to Plugin-Update.
+
 Provides an easy was to add a Lightbox to Gutenberg videos, images, galleries and Media-with-Text-Blocks. Just install and activate and use it.
 The Javascript-library fslightbox.js is used for that. You even may use the paid version of fslightbox.js. 
-Available Settings are provided by a JSON-file that may be easily changed and backed-up.
+Available Settings are provided by a JSON-file that may be easily changed and backed-up manually.
 
 Just create gallery by using "gallery" block and use lightbox gallery effect powered by fslightbox.js.
 
@@ -57,6 +59,16 @@ Example lightbox.
 
 
 == Changelog ==
+
+= 1.3.3 =
+= Some changes for WPCS rules and code reformatting. No functional change. Updated HTML5DOMDocument.php from github.
+= Test with WordPress 6.3. Save and Restore function for settings before Update not realized. Save your settings before update.
+
+= 1.3.2 =
+= Added PHP type definitions.
+
+= 1.3.1 =
+= Added an aria-label to the button for accessibility and lighthouse tests. Updated Unit-Tests successfully. No functional change.
 
 = 1.3.0 =
 * Update of fslightbox.js (basic, free version) to 3.4.1. Download from: https://fslightbox.com/fslightbox/javascript/fslightbox-basic-3.4.1.zip
