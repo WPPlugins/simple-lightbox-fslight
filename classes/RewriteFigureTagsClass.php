@@ -2,7 +2,7 @@
 
 /**
  *
- * Version:           1.4.0
+ * Version:           1.5.0
  * Requires at least: 5.9
  * Requires PHP       7.3
  * Author:            Martin von Berg
@@ -67,6 +67,7 @@ final class RewriteFigureTags
     );
 
     protected $excludeIds = array();
+    public $nFound = 0;
 
     /*
 	// PHP 7.4 version
@@ -203,7 +204,7 @@ final class RewriteFigureTags
      *
      * @return void
      */
-    private function my_enqueue_script(): void
+    public function my_enqueue_script(): void
     {
         $path = $this->plugin_main_dir . '/js/fslightbox-paid/fslightbox.js';
         $slug = \WP_PLUGIN_URL . '/' . \basename($this->plugin_main_dir); // @phpstan-ignore-line
@@ -218,6 +219,12 @@ final class RewriteFigureTags
             $path = $slug . '/js/fslightbox-basic/fslightbox.js';
             wp_enqueue_script('fslightbox', $path, array(), '3.4.1', true);
         }
+
+        $path = $this->plugin_main_dir . '/js/simple-lightbox.min.js';
+        if (is_file($path)) {
+            $path = $slug . '/js/simple-lightbox.min.js';
+            wp_enqueue_script('yt-script', $path, array('fslightbox'), '1.5.0', true);
+        }
     }
 
     /**
@@ -225,14 +232,14 @@ final class RewriteFigureTags
      *
      * @return void
      */
-    private function my_enqueue_style(): void
+    public function my_enqueue_style(): void
     {
         $path = $this->plugin_main_dir . '/css/simple-fslightbox.css';
         $slug = \WP_PLUGIN_URL . '/' . \basename($this->plugin_main_dir); // @phpstan-ignore-line
 
         if (is_file($path)) {
             $path = $slug . '/css/simple-fslightbox.css';
-            wp_enqueue_style('simple-fslightbox-css', $path, array(), '1.4.0', 'all');
+            wp_enqueue_style('simple-fslightbox-css', $path, array(), '1.5.0', 'all');
         }
     }
 
@@ -265,7 +272,7 @@ final class RewriteFigureTags
                 $allFigures->append($parent);
             }
         }
-        $nFound = 0;
+        $this->nFound = 0;
 
         foreach ($allFigures as $figure) {
 
@@ -304,7 +311,7 @@ final class RewriteFigureTags
                     $header       = \wp_remote_head($href, array('timeout' => 2));
                     $content_type = wp_remote_retrieve_header($header, 'content-type');
                     $isMediaFile  = \strpos($content_type, 'image');
-                    $hasSiteUrl   = \strpos($href, $this->siteUrl); // only shows local files in lightbox (except YouTube videos)
+                    $hasSiteUrl   = \strpos($href, $this->siteUrl); // only show local files in lightbox (except YouTube videos)
                     $hasSiteUrl   = true; // all files are shown, even externals. todo: remove this logic? Or keep for further extension?
                     if (($isMediaFile !== false) && ($hasSiteUrl !== false)) {
                         $isMediaFile = true;
@@ -327,7 +334,7 @@ final class RewriteFigureTags
                 $newfigure->setAttribute('class', $class);
 
                 $a = $dom->createElement('a');
-                $a->setAttribute('data-fslightbox', '1');
+                $a->setAttribute('data-fslightbox', '1'); // Mind: This is used in javascript, too!
                 $a->setAttribute('data-type', $dataType);
                 $a->setAttribute('aria-label', 'Open fullscreen lightbox with current ' . $dataType);
 
@@ -350,23 +357,27 @@ final class RewriteFigureTags
                 }
 
                 $figure->parentNode->replaceChild($newfigure, $figure);
-                $nFound += 1;
+                $this->nFound += 1;
             } elseif (($classFound) && !is_null($item) && $isVideo && $isEmbed) {
                 // prepare YouTube Videos here
                 $newfigure = $dom->createElement($tagType);
                 $newfigure->setAttribute('class', $class);
 
                 $a = $dom->createElement('a');
-                $a->setAttribute('data-fslightbox', '1');
+                $a->setAttribute('data-fslightbox', '1'); // Mind: This is used in javascript, too!
                 //$a->setAttribute('data-type', $dataType); // Does not work with YouTube
                 $a->setAttribute('aria-label', 'Open fullscreen lightbox with current ' . $dataType);
 
                 $href = $item->getAttribute('src');
+                $ytHref = $href;
+                $ytHref = \str_replace('youtube.com', 'youtube-nocookie.com', $ytHref);
+                $ytHref = \str_replace('feature=oembed', 'feature=oembed&enablejsapi=1', $ytHref);
+                $item->setAttribute('src', $ytHref);
+
                 $href = explode('?', $href)[0];
                 $a->setAttribute('href', $href);
 
-                // get the ID and thumbnail from img.youtube.com/vi/[Video-ID]/default.jpg. 
-                // source: https://internetzkidz.de/2021/03/youtube-thumbnail-url/
+                // get the ID and thumbnail from img.youtube.com/vi/[Video-ID]/default.jpg. source: https://internetzkidz.de/2021/03/youtube-thumbnail-url/
                 $ytID = explode('/', $href);
                 $ytID = end($ytID);
                 $videoThumbUrl = 'https://img.youtube.com/vi/' . $ytID . '/default.jpg';
@@ -387,13 +398,12 @@ final class RewriteFigureTags
                 $newfigure->appendChild($a);
                 $newfigure->appendChild($item);
 
-
                 $figure->parentNode->replaceChild($newfigure, $figure);
-                $nFound += 1;
+                $this->nFound += 1;
             }
         }
 
-        if ($nFound > 0) {
+        if ($this->nFound > 0) {
             $this->my_enqueue_script();
             $this->my_enqueue_style();
         }
