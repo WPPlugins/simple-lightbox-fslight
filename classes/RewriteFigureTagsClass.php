@@ -2,7 +2,7 @@
 
 /**
  *
- * Version:           3.0.0
+ * Version:           3.1.0
  * Requires at least: 5.9
  * Requires PHP:      8.0
  * Author:            Martin von Berg
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/html5-dom-document-php/autoload.php';
-const ALLOW_DUPLICATE_IDS = 67108864;
+require_once __DIR__ . '/hrefImageDetection.php';
 
 /**
  * The Command interface declares a method for executing a command.
@@ -72,6 +72,16 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 * @var includedTags
 	 */
 	protected array $includedTags = [];
+	
+	/**
+	 * @var int called_counter
+	 */
+	public static int $called_counter = 0;
+
+	/**
+	 * @var bool needs_assets
+	 */
+	private bool $needs_assets = false;
 
 
 	/**
@@ -124,10 +134,33 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 */
 	private function prepare(): bool {
 		// prepare rewrite only for posts that are in settings and only for front-end
-		$postID = (int) \get_the_ID();
-		$exclude = \in_array( $postID, $this->excludeIds, true );
-		$this->posttype = strval( \get_post_type() );
-		$this->doRewrite = in_array( $this->posttype, $this->postTypes, true ) && ! $exclude && ! is_admin(); // TODO && !wp_doing_ajax(); REST-API-request???
+		if ( \in_the_loop() ) {
+			$postID = (int) \get_the_ID();
+		} else {
+			$postID = (int) \get_queried_object_id();
+		}
+
+		$exclude = \in_array( $postID, $this->excludeIds, true ); // exclude IDs from settings
+		
+		// // get the post type of current post and check against settings
+    	$ptype = get_post_type( $postID );
+    	$this->posttype = $ptype ? (string) $ptype : '';
+
+		
+ 		//Frontend-Guards
+    	$is_rest = defined( 'REST_REQUEST' ) && REST_REQUEST;
+
+		$this->doRewrite =
+			in_array( $this->posttype, $this->postTypes, true )
+			&& ! $exclude
+			&& ! is_admin()
+			&& ! is_feed()
+			&& ! is_trackback()
+			&& ! $is_rest
+			&& is_singular()
+			//&& in_the_loop() // removed to have it run for body content
+			&& is_main_query();
+
 		$this->nFound = 0;
 		return $this->doRewrite;
 	}
@@ -140,7 +173,7 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 */
 	public function execute(): bool {
 		if ( ! $this->want_to_modify_body ) {
-			add_filter( 'the_content', array( $this, 'changeFigureTagsInContent' ), 10, 1 );
+			add_filter( 'the_content', array( $this, 'changeFigureTagsInContent' ), 20, 1 );
 		} else {
 			//  here for output buffering.
 			$this->changeFigureTagsInBody();
@@ -156,14 +189,26 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 * @return string the rewritten html
 	 */
 	public function changeFigureTagsInContent( string $content ): string {
+		// exit if the content was already rewritten or is currently rewriting
+		if (str_contains($content, 'simple-lightbox-fslight processed figures') || self::$called_counter > 0) {
+			return $content;
+		}
+
+		// exit if no figure or img tag in content
+		if (!str_contains($content, '<figure') && !str_contains($content, '<img')) {
+			return $content;
+		}
+
+		self::$called_counter += 1;
 		if ( $this->prepare() ) {
 			$content = $this->rewriteHTML( $content );
 			// include scripts and styles if rewrite was actually done.
 			if ( $this->nFound > 0 ) {
+				$this->needs_assets = true;
 				$this->my_enqueue_script();
-				$this->my_enqueue_style();
 			}
 		}
+		self::$called_counter -= 1;
 		return $content;
 	}
 
@@ -173,7 +218,7 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 * @return void
 	 */
 	public function changeFigureTagsInBody() {
-		add_action( 'wp_body_open', array( $this, 'rewrite_body_buffer_start' ), 0 ); // hook to 'template_redirect' for whole html even html-head
+		add_action( 'template_redirect', [ $this, 'rewrite_body_buffer_start' ], 9999, 0 ); // hook to 'template_redirect' for whole html even html-head
 	}
 
 	/**
@@ -182,24 +227,7 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 * @return void
 	 */
 	public function rewrite_body_buffer_start() {
-		ob_start( array( $this, 'rewrite_body_modify_content' ) );
-		add_action( 'wp_footer', array( $this, 'rewrite_body_buffer_stop' ), -10, 0 ); // stop right before the end of the body tag.
-	}
-
-	/**
-	 * stop the PHP output buffer and flush its content.
-	 *
-	 * @return void
-	 */
-	public function rewrite_body_buffer_stop() {
-		$status = ob_get_status( true );
-		if ( ! empty( $status ) ) {
-			foreach ( $status as $s ) {
-				if ( is_array($s) && in_array( 'mvbplugins\fslightbox\RewriteFigureTags::rewrite_body_modify_content', $s, false ) ) {
-					ob_end_flush();
-				}
-			}
-		}
+		ob_start( [ $this, 'rewrite_body_modify_content' ] );
 	}
 
 	/**
@@ -209,13 +237,35 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 * @return string the rewritten html $content
 	 */
 	public function rewrite_body_modify_content( string $content ): string {
-		//modify $content
-		if ( $this->prepare() ) {
-			$content = $this->rewriteHTML( $content );
-			if ( $this->nFound > 0 ) {
-				$content .= $this->rewrite_body_add_scripts();
-			}
-		}
+		// check if html contains <body> .... </body> 
+		if (!preg_match('/(<body\b[^>]*>)(.*?)(<\/body>)/is', $content, $m)) {
+        	return $content; // Fallback
+    	}
+
+		// extract and change innner body content and add script and style tags at the end.
+		$content = preg_replace_callback(
+				'/(<body\b[^>]*>)(.*?)(<\/body>)/is',
+				function (array $matches) {
+					$body_open  = $matches[1]; // <body ...>
+					$body_inner = $matches[2]; // Inhalt des Body
+					$body_close = $matches[3]; // </body>
+
+					// Deine eigentliche Rewrite-Logik nur auf $body_inner anwenden
+					if ($this->prepare()) {
+						$body_inner = $this->rewriteHTML($body_inner);
+
+						if ($this->nFound > 0) {
+							$scripts = $this->rewrite_body_add_scripts();
+							$body_inner .= $scripts;
+						}
+					}
+
+					return $body_open . $body_inner . $body_close;
+				},
+				$content,
+				1 // nur das erste Match ersetzen (sicherer)
+			);
+		
 		return $content;
 	}
 
@@ -227,27 +277,30 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	public function rewrite_body_add_scripts(): string {
 		$out = '';
 
-		$slug = \WP_PLUGIN_URL . '/' . \basename( $this->plugin_main_dir ); // @phpstan-ignore-line
+		$slug = plugins_url() . '/' . \basename( $this->plugin_main_dir ); // @phpstan-ignore-line
 
-		// check for fslightbox.js free version
-		$path = $this->plugin_main_dir . '/js/fslightbox-basic/fslightbox.js';
-		if ( is_file( $path ) ) {
-			$path = $slug . '/js/fslightbox-basic/fslightbox.js';
-			$out = "<script defer src='{$path}' id='fslightbox-js'></script>";
-		}
 		// check for fslightbox.js paid version
 		$path = $this->plugin_main_dir . '/js/fslightbox-paid/fslightbox.js';
 		if ( is_file( $path ) ) {
 			$path = $slug . '/js/fslightbox-paid/fslightbox.js';
-			$out = "<script defer src='{$path}' id='fslightbox-js'></script>";
+			$out = "<script defer src='{$path}' id='mvb-fslightbox'></script>";
+		} else {
+			// check for fslightbox.js free version
+			$path = $this->plugin_main_dir . '/js/fslightbox-basic/fslightbox.js';
+			if ( is_file( $path ) ) {
+				$path = $slug . '/js/fslightbox-basic/fslightbox.js';
+				$out = "<script defer src='{$path}' id='mvb-fslightbox'></script>";
+			}
 		}
+
 		// check for simple-lightbox.min.js script to handle videos
 		$path = $this->plugin_main_dir . '/js/simple-lightbox.min.js';
 		if ( is_file( $path ) ) {
 			$path = $slug . '/js/simple-lightbox.min.js';
-			$out .= "<script defer src='{$path}' id='yt-script-js'></script>";
+			$out .= "<script defer src='{$path}' id='yt-script-mvb-fslightbox'></script>";
 		}
-		// check for CSS file for simple-fslightbox for YouTube Videos
+
+		// check for CSS file for simple-fslightbox
 		$path = $this->plugin_main_dir . '/css/simple-fslightbox.css';
 		if ( is_file( $path ) ) {
 			$path = $slug . '/css/simple-fslightbox.css';
@@ -265,34 +318,25 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 	 * @return string the altered $content of the page post to show in browser
 	 */
 	private function rewriteHTML( string $content ): string {
-		// check for different html tags in content
-		$this->includedTags['<!DOCTYPE html>'] = strpos( $content, '<!DOCTYPE html>' ) !== false; // usually not in passed html
-		$this->includedTags['<html'] = strpos( $content, '<html' ) !== false; // usually not in passed html
-		$this->includedTags['</html>'] = strpos( $content, '</html>' ) !== false;
-		$this->includedTags['<head '] = strpos( $content, '<head ' ) !== false; // usually not in passed html
-		$this->includedTags['</head>'] = strpos( $content, '</head>' ) !== false;
-		$this->includedTags['<body'] = strpos( $content, '<body' ) !== false; // usually not in passed html
-		$this->includedTags['</body>'] = strpos( $content, '</body>' ) !== false;
+		
+		
+		// 1) BOM & XML-PI entfernen (PI taucht in HTML-Fragmenten manchmal als Kommentar wieder auf)
+		$originalContent = $content;
+
+		// 2) Stabiler Wrapper: Du gibst später NUR den Inhalt dieses DIV zurück
+		$wrapId = '__fslbx_wrap_' . wp_generate_password(8, false, false);
+		$html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' 
+				. '<div id="' . $wrapId . '">' . $content . '</div>' 
+				. '</body></html>';
 
 		// rewrite HTML code with figures
 		$dom = new \IvoPetkov\HTML5DOMDocument();
-		$dom->loadHTML( $content, ALLOW_DUPLICATE_IDS );
+		libxml_use_internal_errors(true);
+		//$dom->loadHTML( $html, \IvoPetkov\HTML5DOMDocument::ALLOW_DUPLICATE_IDS | \LIBXML_HTML_NOIMPLIED | \LIBXML_HTML_NODEFDTD );
+		$dom->loadHTML( $html, \IvoPetkov\HTML5DOMDocument::ALLOW_DUPLICATE_IDS | LIBXML_NOERROR | \LIBXML_NOWARNING );
 
-		$allFigures = $dom->querySelectorAll( 'figure' );
-
-		// append all old imgs in <div><a><img>..</img></a></div> to $allFigures. These are converted to figures.
-		// is done for old images and media-text also!
-		/*
-		$allImgs = $dom->querySelectorAll('img');
-		foreach ($allImgs as $image) {
-			$parent = $image->parentNode->parentNode; // todo: what if there is no a tag? Ignore, because wont't work anyway?
-			$tag    = $parent->tagName;
-			$class  = $parent->getAttribute('class');
-			if (($tag === 'div') && ($class === 'postie-image-div')) { // TODO: add further classes?
-				$allFigures->append($parent);
-			}
-		}
-		*/
+		$container = $dom->getElementById($wrapId);
+		$allFigures = $container->querySelectorAll( 'figure' );
 
 		$this->nFound = 0;
 
@@ -332,12 +376,10 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 						if ( $hrefParent->tagName === 'figcaption' ) {
 							$hasHref = false;
 						}
-						$header = \wp_remote_head( $href, array( 'timeout' => 2 ) );
-						$content_type = \wp_remote_retrieve_header( $header, 'content-type' );
-						gettype( $content_type ) === 'array' ? $content_type = implode( ' ', $content_type ) : null;
-						$isMediaFile = \strpos( $content_type, 'image' );
-						$hasSiteUrl = \strpos( $href, $this->siteUrl ); // only show local files in lightbox (except YouTube videos)
-						$hasSiteUrl = true; // all files are shown, even externals. todo: remove this logic? Or keep for further extension?
+						
+						$isMediaFile = $this->isMediaFile( $href );
+						$hasSiteUrl = true; // all files are treated and shown, even externals. Keep this for further extension.
+
 						if ( ( $isMediaFile !== false ) && ( $hasSiteUrl !== false ) ) {
 							$isMediaFile = true;
 						}
@@ -418,14 +460,13 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 					$href = explode( '?', $href )[0];
 					$a->setAttribute( 'href', $href );
 
-					// get the ID and thumbnail from img.youtube.com/vi/[Video-ID]/default.jpg. source: https://internetzkidz.de/2021/03/youtube-thumbnail-url/
-					$ytID = explode( '/', $href );
-					$ytID = end( $ytID );
-					$videoThumbUrl = 'https://img.youtube.com/vi/' . $ytID . '/default.jpg';
-					// Get the video thumbnail. Use get_headers() function
-					$headers = @get_headers( $videoThumbUrl );
-					// Use condition to check the existence of URL
-					$headers && strpos( $headers[0], '200' ) ? $a->setAttribute( 'data-thumb', $videoThumbUrl ) : null;
+					// get the ID and thumbnail from img.youtube.com/vi/[Video-ID]/hqdefault.jpg. source: https://internetzkidz.de/2021/03/youtube-thumbnail-url/
+					$ytID = $this->extract_yt_id($href);
+					if ($ytID) {
+						// set hqdefault without blocking Checks if existing
+						$videoThumbUrl = 'https://img.youtube.com/vi/' . $ytID . '/hqdefault.jpg';
+						$a->setAttribute('data-thumb', $videoThumbUrl);
+					}
 
 					// create the button to open the lightbox
 					$lbdiv = $dom->createElement( 'div' );
@@ -446,25 +487,30 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 
 		// finally prepare the html to send to browser
 		if ( $this->nFound > 0 ) {
-			$originalContent = $content;
-			$content = $dom->saveHTML();
-
-			// remove html, head, body tags if not in original content
-			foreach ( $this->includedTags as $tag => $inOriginal ) {
-
-				if ( ! $inOriginal && ( strpos( $content, $tag ) !== false ) ) {
-					$content = str_replace( $tag, '', $content );
-				} elseif ( $inOriginal && ( strpos( $content, $tag ) === false ) ) {
-					// new content is wrong: provide original content
-					return $originalContent;
+			if ($container instanceof \IvoPetkov\HTML5DOMElement) {
+				// Variante A: neutral
+				$out = '';
+				foreach ($container->childNodes as $child) {
+						$out .= $dom->saveHTML($child);
 				}
-			}
-			// final clean-up for closing tags
-			$content = preg_replace( "/\r|\n/", "", $content );
-			! is_null( $content ) ? $content = str_replace( '>>', '', $content ) : $content = $originalContent;
-		}
 
-		return $content;
+				// Variante B: falls unterstützt
+				//$inner = $container->innerHTML; // direkt nur der Inhalt im Wrapper
+    			//$content = "<!-- simple-lightbox-fslight processed figures -->" . $inner;
+    			//return $content;
+
+				// add an html comment to show that fslightbox processed the content
+				$content = "<!-- simple-lightbox-fslight processed figures -->" . $out;
+				return $content;
+
+			} else {
+				// Fallback: wenn etwas schief ging, Original zurück
+				return $originalContent;
+			}
+		} else {
+			// Fallback: wenn nichts geaendert wurde, Original zurueckgeben
+			return $originalContent;
+		}
 	}
 
 	/**
@@ -577,10 +623,21 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 		$classFound = false;
 		$search = '';
 		$parent = $figure->parentNode;
+
 		if ( is_null( $parent ) ) {
-			return $classFound;
+			return false;
 		}
-		$class = $parent->getAttribute( 'class' ); // @phpstan-ignore-line
+		
+		// Wenn es keinen Parent gibt oder der Parent kein HTML5DOMElement ist: Abbrechen
+    	if (!$parent instanceof \IvoPetkov\HTML5DOMElement) {
+       		return false;
+    	}
+
+		// Klassen-Attribut holen (leerer String, wenn nicht vorhanden)
+		$class = $parent->getAttribute('class') ?? '';
+		if ($class === '') {
+			return false;
+		}
 
 		foreach ( $this->cssClassesToSearch as $search ) {
 			$classFound = 0;
@@ -594,46 +651,94 @@ final class RewriteFigureTags implements RewriteFigureTagsInterface {
 		return $classFound;
 	}
 
-	// --------------- private functions : Enqueueing ------------------------
+	/**
+	 * Checks whether the given URL points to a media file (image, video etc.)
+	 *
+	 * This function is a wrapper around href_is_image() and will return true if the URL points to an image.
+	 *
+	 * @param string $url The URL to check
+	 * @return bool True if the URL points to a media file, false otherwise
+	 */
+	private function isMediaFile ( string $url ): bool {
+		return href_is_image( $url );
+	}
+
+	
+	/**
+	 * Extracts a YouTube video ID from a given URL or ID string.
+	 *
+	 * If the given string is already a valid 11-character YouTube video ID, it will be returned unchanged.
+	 * If the string is a URL, it will be parsed to extract the video ID.
+	 *
+	 * Supported URL formats are:
+	 * - watch?v=<id>
+	 * - youtu.be/<id>
+	 * - youtube.com/embed/<id>
+	 * - youtube.com/shorts/<id>
+	 * - /v/<id> or /vi/<id>
+	 *
+	 * @param string $url_or_id The URL or ID string to parse
+	 * @return ?string The extracted YouTube video ID, or null if no ID could be extracted
+	 */
+	private function extract_yt_id( string $url_or_id ): ?string {
+		// Wenn schon eine 11er ID, nimm sie
+		if (preg_match('~^[A-Za-z0-9_-]{11}$~', $url_or_id)) {
+			return $url_or_id;
+		}
+		// Aus URL extrahieren (watch?v=, youtu.be/, embed/, shorts/)
+		$patterns = [
+			'~(?:v=|vi=)([A-Za-z0-9_-]{11})~',                     // watch?v=
+			'~youtu\.be/([A-Za-z0-9_-]{11})~',                     // youtu.be/
+			'~youtube\.com/embed/([A-Za-z0-9_-]{11})~',            // /embed/
+			'~youtube\.com/shorts/([A-Za-z0-9_-]{11})~',           // /shorts/
+			'~/vi?/([A-Za-z0-9_-]{11})~',                          // /v/ /vi/
+		];
+		foreach ($patterns as $p) {
+			if (preg_match($p, $url_or_id, $m)) {
+				return $m[1];
+			}
+		}
+		return null;
+	}
+
+	// --------------- public functions : Enqueueing ------------------------
 	/**
 	 * Enqueues the fslightbox.js script as basic or paid version, if available.
 	 *
 	 * @return void
 	 */
-	private function my_enqueue_script(): void {
+	public function my_enqueue_script(): void {
+		if ( ! $this->needs_assets ) return;
+
 		$path = $this->plugin_main_dir . '/js/fslightbox-paid/fslightbox.js';
-		$slug = \WP_PLUGIN_URL . '/' . \basename( $this->plugin_main_dir ); // @phpstan-ignore-line
+		$slug = plugins_url() . '/' . \basename( $this->plugin_main_dir ); // @phpstan-ignore-line
 
 		if ( is_file( $path ) ) {
 			$path = $slug . '/js/fslightbox-paid/fslightbox.js';
-			wp_enqueue_script( 'fslightbox', $path, array(), '3.6.0', true );
-		}
-
-		$path = $this->plugin_main_dir . '/js/fslightbox-basic/fslightbox.js';
-		if ( is_file( $path ) ) {
-			$path = $slug . '/js/fslightbox-basic/fslightbox.js';
-			wp_enqueue_script( 'fslightbox', $path, array(), '3.4.1', true );
+			\wp_register_script( 'mvb-fslightbox', $path, array(), '3.8.3', [ 'strategy'  => 'defer', 'in_footer' => true] );
+			\wp_enqueue_script( 'mvb-fslightbox' );
+		} else {
+			$path = $this->plugin_main_dir . '/js/fslightbox-basic/fslightbox.js';
+			if ( is_file( $path ) ) {
+				$path = $slug . '/js/fslightbox-basic/fslightbox.js';
+				\wp_register_script( 'mvb-fslightbox', $path, array(), '3.7.4', [ 'strategy'  => 'defer', 'in_footer' => true] );
+				\wp_enqueue_script( 'mvb-fslightbox' );
+			}
 		}
 
 		$path = $this->plugin_main_dir . '/js/simple-lightbox.min.js';
 		if ( is_file( $path ) ) {
 			$path = $slug . '/js/simple-lightbox.min.js';
-			wp_enqueue_script( 'yt-script', $path, array( 'fslightbox' ), '3.0.0', true );
+			\wp_register_script( 'yt-script-mvb-fslightbox', $path, array( 'mvb-fslightbox' ), '3.1.0', [ 'strategy'  => 'defer', 'in_footer' => true] );
+			\wp_enqueue_script( 'yt-script-mvb-fslightbox' );
 		}
-	}
 
-	/**
-	 * Enqueues the simple-fslightbox.css style.
-	 *
-	 * @return void
-	 */
-	private function my_enqueue_style(): void {
 		$path = $this->plugin_main_dir . '/css/simple-fslightbox.css';
-		$slug = \WP_PLUGIN_URL . '/' . \basename( $this->plugin_main_dir ); // @phpstan-ignore-line
-
 		if ( is_file( $path ) ) {
 			$path = $slug . '/css/simple-fslightbox.css';
-			wp_enqueue_style( 'simple-fslightbox-css', $path, array(), '3.0.0', 'all' );
+			\wp_enqueue_style( 'simple-fslightbox-css', $path, array(), '3.1.0', 'all' );
 		}
+
+		$this->needs_assets = false;
 	}
 }
