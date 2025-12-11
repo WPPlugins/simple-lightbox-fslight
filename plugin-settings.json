@@ -14,9 +14,11 @@
         "wp-block-image",
         "wp-block-media-text",
         "wp-block-video",
-        "wp-block-embed-youtube"
+        "wp-block-embed-youtube",
+        "aligncenter"
     ],
     "excludeIDs": [
         0
-    ]
+    ],
+    "rewriteScope": "javascript"
 }
