@@ -1,24 +1,21 @@
 {
-    "$schema": "./settings/settings-schema.json",
     "hrefTypes": [
         "Empty",
         "Media"
     ],
     "postTypes": [
         "page",
-        "post",
-        "home",
-        "front"
+        "post"
     ],
     "cssClassesToSearch": [
         "wp-block-image",
-        "wp-block-media-text",
-        "wp-block-video",
+        "wp-block-post-featured-image",
         "wp-block-embed-youtube",
-        "aligncenter"
+        "wp-block-media-text",
+        "wp-block-video"        
     ],
     "excludeIDs": [
         0
     ],
-    "rewriteScope": "javascript"
+    "rewriteScope": ""
 }
